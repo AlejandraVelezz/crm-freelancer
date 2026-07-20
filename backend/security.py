@@ -66,5 +66,12 @@ def verificar_token(token: str):
         )
         return payload
 
-    except JWTError:
+    except JWTError as e:
+
+        print("=" * 60)
+        print("ERROR JWT")
+        print(type(e))
+        print(e)
+        print("=" * 60)
+
         return None

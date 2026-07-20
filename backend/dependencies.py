@@ -1,12 +1,13 @@
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
+from fastapi.security import OAuth2PasswordRequestForm
 
 from database import get_db
 from security import verificar_token
 from models import Usuario
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login")
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/token")
 
 
 def get_current_user(
@@ -14,11 +15,13 @@ def get_current_user(
     db: Session = Depends(get_db)
 ):
 
+    print("=" * 50)
     print("TOKEN RECIBIDO:")
     print(token)
 
     payload = verificar_token(token)
 
+    print("=" * 50)
     print("PAYLOAD:")
     print(payload)
 
@@ -28,10 +31,15 @@ def get_current_user(
             detail="Token inválido"
         )
 
+    print("=" * 50)
+    print("SUB:")
+    print(payload.get("sub"))
+
     usuario = db.query(Usuario).filter(
         Usuario.id == int(payload["sub"])
     ).first()
 
+    print("=" * 50)
     print("USUARIO:")
     print(usuario)
 

@@ -41,3 +41,17 @@ def obtener_proyectos_por_cliente(cliente_id: int, db: Session = Depends(get_db)
     """Obtiene todos los proyectos que le pertenecen a un cliente específico"""
     proyectos = db.query(Proyecto).filter(Proyecto.cliente_id == cliente_id).all()
     return proyectos
+
+@router.get("/mis-proyectos", response_model=list[ProyectoResponse])
+def mis_proyectos(
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user)
+):
+
+    return (
+        db.query(Proyecto)
+        .filter(
+            Proyecto.freelancer_id == freelancer.id
+        )
+        .all()
+    )

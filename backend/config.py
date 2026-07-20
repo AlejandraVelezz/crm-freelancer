@@ -1,8 +1,28 @@
 import os
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Aquí cargamos la API Key de Groq de forma segura desde las variables de entorno (.env)
-GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
-# Tu variable SECRET_KEY que usa la aplicación
-SECRET_KEY = os.getenv("SECRET_KEY", "Aa333216")
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8"
+    )
+
+    DB_HOST: str = "localhost"
+    DB_PORT: int = 3306
+    DB_USER: str = "root"
+    DB_PASSWORD: str = ""
+    DB_NAME: str = "crm_freelancers"
+    EMAIL_USER: str
+    EMAIL_PASSWORD: str
+
+    SECRET_KEY: str = "Aa333216"
+    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
+
+    GROQ_API_KEY: str
+
+
+settings = Settings()
+
+

@@ -1,11 +1,23 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from typing import List
+from typing import List, Optional
 from datetime import datetime
+from pydantic import BaseModel, EmailStr
 
 from database import get_db
 from models import Cliente, Usuario
+from schemas import ClienteCreate, ClienteResponse
 from security import hash_password
+from dependencies import get_current_user
+
+
+class ClienteUpdate(BaseModel):
+    nombre: str
+    empresa: Optional[str] = None
+    email: EmailStr
+    telefono: Optional[str] = None
+    password: Optional[str] = None
+
 
 router = APIRouter(
     prefix="/clientes",
@@ -14,84 +26,203 @@ router = APIRouter(
 
 
 # ==========================================
-# OBTENER CLIENTES
+# LISTAR CLIENTES
 # ==========================================
 
-@router.get("/", response_model=List[dict])
-def obtener_clientes(db: Session = Depends(get_db)):
+@router.get("/", response_model=List[ClienteResponse])
+def obtener_clientes(
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user)
+):
 
-    clientes = db.query(Cliente).all()
+    if usuario.tipo_usuario != "Administrador":
+        raise HTTPException(
+            status_code=403,
+            detail="No autorizado."
+        )
 
-    return [
-        {
-            "id": c.id,
-            "nombre": c.nombre,
-            "empresa": c.empresa,
-            "email": c.email,
-            "telefono": c.telefono,
-            "usuario_id": c.usuario_id
-        }
-        for c in clientes
-    ]
+    return db.query(Cliente).all()
 
 
 # ==========================================
 # CREAR CLIENTE
 # ==========================================
 
-@router.post("/", status_code=status.HTTP_201_CREATED)
-def crear_cliente(cliente_data: dict, db: Session = Depends(get_db)):
+@router.post("/", response_model=ClienteResponse)
+def crear_cliente(
+    cliente: ClienteCreate,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user)
+):
 
-    try:
-
-        # Verificar que no exista un usuario con ese correo
-        existe = db.query(Usuario).filter(
-            Usuario.email == cliente_data["email"]
-        ).first()
-
-        if existe:
-            raise HTTPException(
-                status_code=400,
-                detail="Ya existe un usuario con ese correo."
-            )
-
-        # Crear usuario para que el cliente pueda iniciar sesión
-        nuevo_usuario = Usuario(
-            nombre=cliente_data["nombre"],
-            email=cliente_data["email"],
-            password=hash_password(cliente_data["password"]),
-            tipo_usuario="cliente",
-            fecha_registro=datetime.now()
+    if usuario.tipo_usuario != "Administrador":
+        raise HTTPException(
+            status_code=403,
+            detail="No autorizado."
         )
 
-        db.add(nuevo_usuario)
-        db.commit()
-        db.refresh(nuevo_usuario)
+    existe = db.query(Usuario).filter(
+        Usuario.email == cliente.email
+    ).first()
 
-        # Crear cliente asociado al usuario
-        nuevo_cliente = Cliente(
-            nombre=cliente_data["nombre"],
-            empresa=cliente_data.get("empresa"),
-            email=cliente_data["email"],
-            telefono=cliente_data.get("telefono"),
-            usuario_id=nuevo_usuario.id
-        )
-
-        db.add(nuevo_cliente)
-        db.commit()
-        db.refresh(nuevo_cliente)
-
-        return {
-            "mensaje": "Cliente creado correctamente.",
-            "cliente_id": nuevo_cliente.id,
-            "usuario_id": nuevo_usuario.id
-        }
-
-    except Exception as e:
-
-        db.rollback()
-
+    if existe:
         raise HTTPException(
             status_code=400,
-            detail=str(e)
+            detail="Ya existe un usuario con ese correo."
         )
+
+    nuevo_usuario = Usuario(
+        nombre=cliente.nombre,
+        email=cliente.email,
+        password=hash_password(cliente.password),
+        tipo_usuario="Cliente",
+        fecha_registro=datetime.now()
+    )
+
+    db.add(nuevo_usuario)
+    db.commit()
+    db.refresh(nuevo_usuario)
+
+    nuevo_cliente = Cliente(
+        nombre=cliente.nombre,
+        empresa=cliente.empresa,
+        email=cliente.email,
+        telefono=cliente.telefono,
+        usuario_id=nuevo_usuario.id
+    )
+
+    db.add(nuevo_cliente)
+    db.commit()
+    db.refresh(nuevo_cliente)
+
+    return nuevo_cliente
+
+
+# ==========================================
+# OBTENER CLIENTE
+# ==========================================
+
+@router.get("/{cliente_id}", response_model=ClienteResponse)
+def obtener_cliente(
+    cliente_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user)
+):
+
+    if usuario.tipo_usuario != "Administrador":
+        raise HTTPException(
+            status_code=403,
+            detail="No autorizado."
+        )
+
+    cliente = db.query(Cliente).filter(
+        Cliente.id == cliente_id
+    ).first()
+
+    if cliente is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Cliente no encontrado."
+        )
+
+    return cliente
+
+
+# ==========================================
+# ACTUALIZAR CLIENTE
+# ==========================================
+
+@router.put("/{cliente_id}", response_model=ClienteResponse)
+def actualizar_cliente(
+    cliente_id: int,
+    cliente: ClienteUpdate,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user)
+):
+
+    print("\n========== ACTUALIZANDO CLIENTE ==========")
+    print(cliente.model_dump())
+
+    if usuario.tipo_usuario != "Administrador":
+        raise HTTPException(
+            status_code=403,
+            detail="No autorizado."
+        )
+
+    existente = db.query(Cliente).filter(
+        Cliente.id == cliente_id
+    ).first()
+
+    if existente is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Cliente no encontrado."
+        )
+
+    usuario_db = db.query(Usuario).filter(
+        Usuario.id == existente.usuario_id
+    ).first()
+
+    print("ANTES:", existente.nombre)
+
+    existente.nombre = cliente.nombre
+    existente.empresa = cliente.empresa
+    existente.email = cliente.email
+    existente.telefono = cliente.telefono
+
+    if usuario_db:
+        usuario_db.nombre = cliente.nombre
+        usuario_db.email = cliente.email
+
+        if cliente.password:
+            usuario_db.password = hash_password(cliente.password)
+
+    db.commit()
+    db.refresh(existente)
+
+    print("DESPUÉS:", existente.nombre)
+
+    return existente
+
+
+# ==========================================
+# ELIMINAR CLIENTE
+# ==========================================
+
+@router.delete("/{cliente_id}")
+def eliminar_cliente(
+    cliente_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user)
+):
+
+    if usuario.tipo_usuario != "Administrador":
+        raise HTTPException(
+            status_code=403,
+            detail="No autorizado."
+        )
+
+    cliente = db.query(Cliente).filter(
+        Cliente.id == cliente_id
+    ).first()
+
+    if cliente is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Cliente no encontrado."
+        )
+
+    usuario_db = db.query(Usuario).filter(
+        Usuario.id == cliente.usuario_id
+    ).first()
+
+    db.delete(cliente)
+
+    if usuario_db:
+        db.delete(usuario_db)
+
+    db.commit()
+
+    return {
+        "mensaje": "Cliente eliminado correctamente."
+    }

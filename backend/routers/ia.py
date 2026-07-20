@@ -1,34 +1,158 @@
-from fastapi import APIRouter, HTTPException, Depends
-from sqlalchemy.orm import Session
-from pydantic import BaseModel
-from groq import Groq
-import traceback
-import json
+from datetime import date
 
-from config import settings
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
 from database import get_db
 from dependencies import get_current_user
-from models import Cliente, Usuario
+from groq_client import client
+from models import Cliente, Proyecto, Usuario
+
+from services.ia.planner import IAPlanner
+from services.proyecto_service import ProyectoService
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from database import get_db
+from dependencies import get_current_user
+
+from models import Proyecto
+
+from services.plan_service import plan_service
 
 router = APIRouter(
     prefix="/ia",
     tags=["Inteligencia Artificial"]
 )
 
-client = Groq(
-    api_key=settings.GROQ_API_KEY
-)
+
+@router.post("/generar-plan/{proyecto_id}")
+def generar_plan(
+    proyecto_id: int,
+    db: Session = Depends(get_db),
+    usuario=Depends(get_current_user)
+):
+
+    proyecto = db.query(Proyecto).filter(
+        Proyecto.id == proyecto_id
+    ).first()
+
+    if proyecto is None:
+
+        raise HTTPException(
+            status_code=404,
+            detail="Proyecto no encontrado."
+        )
+
+    plan = plan_service.generar_plan(proyecto)
+
+    return plan
 
 
-class SolicitudCorreo(BaseModel):
+
+# ==========================================================
+# MODELOS
+# ==========================================================
+
+class CorreoIA(BaseModel):
     cliente_id: int
-    detalles: str
+    proyecto_id: int
+
+    tipo_correo: str
+    asunto: str
+    objetivo: str
     tono: str
+    longitud: str
 
 
-@router.post("/generar-correo")
+class PlanTrabajoIA(BaseModel):
+    nombre: str
+    descripcion: str
+    tecnologias: list[str]
+    complejidad: str
+    fecha_entrega: date
+
+
+# ==========================================================
+# GENERAR PLAN DE TRABAJO IA
+# ==========================================================
+
+@router.post("/proyecto/{proyecto_id}/generar-plan")
+def generar_plan_proyecto(
+    proyecto_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user)
+):
+
+    proyecto = db.query(Proyecto).filter(
+        Proyecto.id == proyecto_id
+    ).first()
+
+    if proyecto is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Proyecto no encontrado."
+        )
+
+    planner = IAPlanner()
+
+    tareas = planner.generar_plan(
+
+        nombre=proyecto.nombre,
+
+        descripcion=proyecto.descripcion,
+
+        tecnologias=[
+            "Python",
+            "FastAPI",
+            "React",
+            "MySQL"
+        ],
+
+        complejidad="Media",
+
+        fecha_entrega=proyecto.fecha_entrega
+
+    )
+
+    # ==========================================
+    # Guardar el plan generado
+    # ==========================================
+
+    proyecto_service = ProyectoService(db)
+
+    plan_guardado = proyecto_service.guardar_plan_ia(
+
+        proyecto,
+
+        tareas
+
+    )
+
+    # ==========================================
+    # Respuesta
+    # ==========================================
+
+    return {
+
+        "mensaje": "Plan generado y guardado correctamente.",
+
+        "proyecto": proyecto.nombre,
+
+        "total_tareas": len(plan_guardado)
+
+    }
+
+
+# ==========================================================
+# GENERAR CORREO IA
+# ==========================================================
+
+@router.post("/generar")
 def generar_correo(
-    datos: SolicitudCorreo,
+    datos: CorreoIA,
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(get_current_user)
 ):
@@ -37,29 +161,30 @@ def generar_correo(
         Cliente.id == datos.cliente_id
     ).first()
 
-    if not cliente:
+    if cliente is None:
         raise HTTPException(
             status_code=404,
             detail="Cliente no encontrado."
         )
 
+    proyecto = db.query(Proyecto).filter(
+        Proyecto.id == datos.proyecto_id
+    ).first()
+
+    if proyecto is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Proyecto no encontrado."
+        )
+
     prompt = f"""
-Eres un asistente experto redactando correos para un CRM de freelancers.
+Eres un consultor experto en comunicación empresarial.
 
-INFORMACIÓN DEL REMITENTE
+Redacta un correo profesional listo para enviar.
 
-Nombre:
-{usuario.nombre}
-
-Correo:
-{usuario.email}
-
-Cargo:
-{usuario.tipo_usuario}
-
---------------------------------------
-
-INFORMACIÓN DEL DESTINATARIO
+===========================
+CLIENTE
+===========================
 
 Nombre:
 {cliente.nombre}
@@ -70,82 +195,100 @@ Empresa:
 Correo:
 {cliente.email}
 
---------------------------------------
+Teléfono:
+{cliente.telefono}
 
-TONO
+===========================
+PROYECTO
+===========================
 
+Nombre:
+{proyecto.nombre}
+
+Descripción:
+{proyecto.descripcion}
+
+Estado:
+{proyecto.estado}
+
+===========================
+FREELANCER
+===========================
+
+Nombre:
+{usuario.nombre}
+
+Correo:
+{usuario.email}
+
+Cargo:
+Freelancer
+
+===========================
+SOLICITUD
+===========================
+
+Tipo de correo:
+{datos.tipo_correo}
+
+Asunto:
+{datos.asunto}
+
+Objetivo:
+{datos.objetivo}
+
+Tono:
 {datos.tono}
 
---------------------------------------
+Longitud:
+{datos.longitud}
 
-MOTIVO
+Genera un correo completamente profesional.
 
-{datos.detalles}
+No utilices marcadores como:
 
---------------------------------------
+[Nombre]
 
-INSTRUCCIONES
+[Empresa]
 
-Responde únicamente en formato JSON.
+[Tu nombre]
 
-Ejemplo:
+La despedida debe ser exactamente:
 
-{{
-    "asunto": "Avance del proyecto",
-    "contenido": "Hola..."
-}}
+Saludos cordiales,
 
-No agregues texto adicional.
+{usuario.nombre}
+
+Freelancer
+
+Correo:
+{usuario.email}
 """
 
-    try:
+    respuesta = client.chat.completions.create(
 
-        respuesta = client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
-            messages=[
-                {
-                    "role": "system",
-                    "content": "Eres un experto redactando correos empresariales."
-                },
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ],
-            temperature=0.7,
-            max_tokens=700
-        )
+        model="llama-3.3-70b-versatile",
 
-        texto = respuesta.choices[0].message.content
+        messages=[
 
-        texto = texto.replace("```json", "").replace("```", "").strip()
+            {
+                "role": "system",
+                "content": "Eres un experto en redacción de correos empresariales."
+            },
 
-        try:
-            datos_correo = json.loads(texto)
+            {
+                "role": "user",
+                "content": prompt
+            }
 
-        except Exception:
-            raise HTTPException(
-                status_code=500,
-                detail="La IA devolvió un formato JSON inválido."
-            )
+        ]
 
-        return {
-            "remitente": usuario.nombre,
-            "correo_remitente": usuario.email,
-            "destinatario": cliente.nombre,
-            "correo_destinatario": cliente.email,
-            "empresa": cliente.empresa,
-            "asunto": datos_correo["asunto"],
-            "correo": datos_correo["contenido"]
-        }
+    )
 
-    except Exception:
+    return {
 
-        traceback.print_exc()
+        "mensaje": "Correo generado correctamente.",
 
-        db.rollback()
+        "correo": respuesta.choices[0].message.content
 
-        raise HTTPException(
-            status_code=500,
-            detail="Error interno. Revisa la terminal del backend."
-        )
+    }

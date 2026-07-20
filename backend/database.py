@@ -7,7 +7,7 @@ DATABASE_URL = (
     f"mysql+pymysql://{settings.DB_USER}:{settings.DB_PASSWORD}"
     f"@{settings.DB_HOST}:{settings.DB_PORT}/{settings.DB_NAME}"
 )
-
+print(DATABASE_URL)
 engine = create_engine(
     DATABASE_URL,
     echo=True

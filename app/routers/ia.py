@@ -1,9 +1,10 @@
-import os
-from fastapi import APIRouter, HTTPException
-from openai import OpenAI
-from app.schemas.ia import PropuestaEmailRequest, EnviarCorreoRequest
-from dotenv import load_dotenv
-from pathlib import Path
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from database import get_db
+from models import Cliente, Proyecto
+from groq_client import client
 
 # Buscamos la ruta absoluta exacta de la carpeta crm-backend para leer SU .env
 base_dir = Path(__file__).resolve().parent.parent.parent
