@@ -116,7 +116,6 @@ docs/screenshots/
 - Git
 - GitHub
 - Visual Studio Code
-- Postman
 - MySQL Workbench
 
 ---
@@ -253,6 +252,3 @@ Desarrolladora Full Stack Junior
 
 ---
 
-# ⭐ Si este proyecto te resultó interesante...
-
-¡No olvides darle una ⭐ al repositorio!
